@@ -519,7 +519,9 @@ body {
   outline-color: var(--champagne);
 }
 
-html[data-pricing-phase="standard"] [data-early-bird-only],
+html:not([data-pricing-phase="early"]) [data-early-bird-only],
+html:not([data-pricing-phase="mid"]) [data-mid-tier-only],
+html[data-pricing-phase="standard"] [data-discounted-only],
 html:not([data-pricing-phase="standard"]) [data-standard-only] {
   display: none !important;
 }

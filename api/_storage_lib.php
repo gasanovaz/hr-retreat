@@ -23,8 +23,16 @@ function ev_msk_now(): DateTimeImmutable
 function ev_active_price_rub(?DateTimeImmutable $now = null): int
 {
     $now = $now ?? ev_msk_now();
-    $earlyDeadline = new DateTimeImmutable('2026-12-23 23:59:59', new DateTimeZone('Europe/Moscow'));
-    return ($now <= $earlyDeadline) ? 50000 : 75000;
+    $tz = new DateTimeZone('Europe/Moscow');
+    $earlyDeadline = new DateTimeImmutable('2026-12-06 23:59:59', $tz);
+    if ($now <= $earlyDeadline) {
+        return 50000;
+    }
+    $midDeadline = new DateTimeImmutable('2026-12-23 23:59:59', $tz);
+    if ($now <= $midDeadline) {
+        return 63000;
+    }
+    return 75000;
 }
 
 function ev_candidate_dirs(): array

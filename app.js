@@ -15,23 +15,36 @@
     robokassaUrl: '', // Опциональная прямая ссылка Робокассы
     streamLabel: 'HR-ретрит · 4-й запуск (14 января – 4 февраля)',
     earlyPriceRub: 50000,
+    midPriceRub: 63000,
     standardPriceRub: 75000,
-    earlyDeadlineLabel: '23 декабря',
+    earlyDeadlineLabel: '6 декабря',
+    midDeadlineLabel: '23 декабря',
     consentStorageKey: 'vitchak_cookie_consent_v1',
   };
 
-  const EARLY_DEADLINE_MS = Date.parse('2026-12-23T23:59:59+03:00');
+  const EARLY_DEADLINE_MS = Date.parse('2026-12-06T23:59:59+03:00');
+  const MID_DEADLINE_MS = Date.parse('2026-12-23T23:59:59+03:00');
   let metrikaLoaded = false;
 
-  /** Возвращает true, пока действует раннее бронирование (до 23 декабря 2026 включительно) */
-  function isEarlyBirdActive() {
+  /** Определяет текущую тарифную фазу: early (до 06.12 — 50к), mid (07.12–23.12 — 63к), standard (с 24.12 — 75к) */
+  function getPricingPhase() {
     try {
       const previewPhase = new URLSearchParams(window.location.search).get('phase');
-      if (previewPhase === 'standard') return false;
+      if (previewPhase === 'early' || previewPhase === 'mid' || previewPhase === 'standard') {
+        return previewPhase;
+      }
     } catch (_) {
       // Окружение без URLSearchParams
     }
-    return Date.now() <= EARLY_DEADLINE_MS;
+    const now = Date.now();
+    if (now <= EARLY_DEADLINE_MS) return 'early';
+    if (now <= MID_DEADLINE_MS) return 'mid';
+    return 'standard';
+  }
+
+  /** Возвращает true, пока действует раннее бронирование (до 6 декабря 2026 включительно) */
+  function isEarlyBirdActive() {
+    return getPricingPhase() === 'early';
   }
 
   /** Возвращает URL серверного обработчика с учётом боевых доменов evitchak.ru / evitchak.com */
@@ -51,11 +64,12 @@
     return '';
   }
 
-  /** Определяет актуальную цену с учётом дедлайна раннего бронирования (23 декабря 2026) */
+  /** Определяет актуальную цену с учётом 3-ступенчатого расписания (50к / 63к / 75к) */
   function getActivePriceRub() {
-    return isEarlyBirdActive()
-      ? ANALYTICS_CONFIG.earlyPriceRub
-      : ANALYTICS_CONFIG.standardPriceRub;
+    const phase = getPricingPhase();
+    if (phase === 'early') return ANALYTICS_CONFIG.earlyPriceRub;
+    if (phase === 'mid') return ANALYTICS_CONFIG.midPriceRub;
+    return ANALYTICS_CONFIG.standardPriceRub;
   }
 
   function formatRub(amount) {
@@ -245,7 +259,7 @@
   const submitLeadBtn = document.getElementById('submitLeadBtn');
 
   function syncPricingPhaseUI() {
-    const phase = isEarlyBirdActive() ? 'early' : 'standard';
+    const phase = getPricingPhase();
     document.documentElement.dataset.pricingPhase = phase;
     const checkedMode = document.querySelector('input[name="payer_type"]:checked')?.value || 'b2c';
     applyPayerMode(checkedMode);
@@ -253,7 +267,7 @@
 
   function applyPayerMode(mode) {
     const isB2b = mode === 'b2b';
-    const earlyActive = isEarlyBirdActive();
+    const phase = getPricingPhase();
     const activePriceLabel = formatRub(getActivePriceRub());
     if (payerPillB2c) payerPillB2c.classList.toggle('is-active', !isB2b);
     if (payerPillB2b) payerPillB2b.classList.toggle('is-active', isB2b);
@@ -263,7 +277,7 @@
       if (isB2b) {
         labelPrefix = 'Запросить счёт на компанию ';
       } else {
-        labelPrefix = earlyActive
+        labelPrefix = phase !== 'standard'
           ? 'Отправить заявку и перейти к оплате '
           : 'Перейти к онлайн-оплате ';
       }
@@ -295,11 +309,16 @@
         b2cRadio.checked = true;
         applyPayerMode('b2c');
       }
+      const phase = getPricingPhase();
       const activePriceLabel = formatRub(getActivePriceRub());
       if (leadComment && !leadComment.value.trim()) {
-        leadComment.value = isEarlyBirdActive()
-          ? `Оформляю участие по ранней цене ${activePriceLabel} (до ${ANALYTICS_CONFIG.earlyDeadlineLabel}, далее 75 000 ₽) — онлайн-оплата через ЮKassa.`
-          : `Оформляю участие (${activePriceLabel}) — онлайн-оплата через ЮKassa.`;
+        if (phase === 'early') {
+          leadComment.value = `Оформляю участие по ранней цене ${activePriceLabel} (до ${ANALYTICS_CONFIG.earlyDeadlineLabel}, с 7 декабря — 63 000 ₽) — онлайн-оплата через ЮKassa.`;
+        } else if (phase === 'mid') {
+          leadComment.value = `Оформляю участие по спеццене ${activePriceLabel} (до ${ANALYTICS_CONFIG.midDeadlineLabel}, полная — 75 000 ₽) — онлайн-оплата через ЮKassa.`;
+        } else {
+          leadComment.value = `Оформляю участие (${activePriceLabel}) — онлайн-оплата через ЮKassa.`;
+        }
       }
       setTimeout(() => {
         if (leadName) leadName.focus();
@@ -393,7 +412,8 @@
         return;
       }
 
-      const earlyActive = isEarlyBirdActive();
+      const pricingPhase = getPricingPhase();
+      const earlyActive = pricingPhase !== 'standard';
       const activePriceRub = getActivePriceRub();
       const activePriceLabel = formatRub(activePriceRub);
       const utm = readUtmParams();
@@ -430,9 +450,11 @@
         consentPromo: promoOk,
       });
 
-      const rateNote = earlyActive
+      const rateNote = pricingPhase === 'early'
         ? `раннее бронирование до ${ANALYTICS_CONFIG.earlyDeadlineLabel}`
-        : 'стандартная стоимость участия';
+        : (pricingPhase === 'mid'
+          ? `спеццена с 7 по ${ANALYTICS_CONFIG.midDeadlineLabel}`
+          : 'полная стоимость участия');
 
       const messageLines = [
         `Заявка на ${ANALYTICS_CONFIG.streamLabel}`,
