@@ -2,7 +2,7 @@
 /**
  * Защищённая онлайн-таблица листа ожидания и статусов оплат HR-ретрита (152-ФЗ РФ, сервер Timeweb).
  * Доступ открывается по личному паролю маркетолога (api/.waitlist_secret.php) или мастер-паролю администратора (api/.admin_secret.php).
- * Вкладка оплат работает строго в режиме чтения (просмотр и выгрузка в Excel).
+ * Статусы оплат и анкеты неизменяемы (только просмотр и выгрузка в Excel); рабочие заметки сохраняются в отдельный журнал hr_retreat_table_notes.jsonl.
  */
 declare(strict_types=1);
 
@@ -151,6 +151,12 @@ $loginError = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && empty($_SESSION['wl_auth'])) {
     $action = (string)($_POST['action'] ?? '');
+    if ($action === 'save_note') {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Сессия истекла — обновите страницу и войдите снова.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     $csrfOk = hash_equals((string)$_SESSION['wl_csrf'], (string)($_POST['csrf'] ?? ''));
 
     if ($action === 'login') {
@@ -247,6 +253,18 @@ endif;
 $entries = ev_read_jsonl('hr_retreat_waitlist.jsonl');
 $siteLeads = ev_read_jsonl('hr_retreat_leads.jsonl');
 $payMap = ev_payment_state_map();
+$noteEvents = ev_read_jsonl('hr_retreat_table_notes.jsonl');
+$notesMap = [];
+foreach ($noteEvents as $ne) {
+    $nk = trim((string)($ne['key'] ?? ''));
+    if ($nk === '') {
+        continue;
+    }
+    $notesMap[$nk] = [
+        'note' => (string)($ne['note'] ?? ''),
+        'ts' => (string)($ne['ts'] ?? ''),
+    ];
+}
 
 $lowerFn = static fn (string $s): string => function_exists('mb_strtolower') ? mb_strtolower(trim($s), 'UTF-8') : strtolower(trim($s));
 $strposFn = static fn (string $hay, string $needle): bool => function_exists('mb_strpos') ? (mb_strpos($hay, $needle) !== false) : (strpos($hay, $needle) !== false);
@@ -297,10 +315,14 @@ $providerLabelFn = static function (string $prov): string {
 $statusRank = ['paid' => 3, 'pending' => 2, 'canceled' => 1, 'none' => 0];
 $matchIndex = [];
 $siteRowsAll = [];
+$validHrIds = [];
 
 for ($i = count($siteLeads) - 1; $i >= 0; $i--) {
     $r = $siteLeads[$i];
     $lid = (string)($r['leadId'] ?? '');
+    if ($lid !== '') {
+        $validHrIds[$lid] = true;
+    }
     $ps = $lid !== '' ? ($payMap['byLead'][$lid] ?? []) : [];
     $rawStatus = (string)($ps['status'] ?? ($r['paymentStatus'] ?? 'pending'));
     $normStatus = ($rawStatus === 'paid') ? 'paid' : (($rawStatus === 'canceled') ? 'canceled' : 'pending');
@@ -309,6 +331,8 @@ for ($i = count($siteLeads) - 1; $i >= 0; $i--) {
     $paidAtRaw = (string)($ps['paidAt'] ?? '');
     [$tsFormatted, $dayMsk] = $formatMskFn((string)($r['ts'] ?? ''));
     [$paidAtFormatted] = $formatMskFn($paidAtRaw);
+    $hrNoteInfo = ($lid !== '' && isset($notesMap['hr:' . $lid])) ? $notesMap['hr:' . $lid] : ['note' => '', 'ts' => ''];
+    [$hrNoteTsFormatted] = $formatMskFn((string)$hrNoteInfo['ts']);
 
     $r['_payStatus'] = $normStatus;
     $r['_payProvider'] = $provider;
@@ -317,6 +341,8 @@ for ($i = count($siteLeads) - 1; $i >= 0; $i--) {
     $r['_tsFormatted'] = $tsFormatted;
     $r['_dayMsk'] = $dayMsk;
     $r['_utm'] = is_array($r['utm'] ?? null) ? $r['utm'] : [];
+    $r['_managerNote'] = (string)$hrNoteInfo['note'];
+    $r['_managerNoteTs'] = $hrNoteTsFormatted;
     $siteRowsAll[] = $r;
 
     $keys = [];
@@ -353,12 +379,21 @@ for ($i = count($siteLeads) - 1; $i >= 0; $i--) {
 }
 
 $wlRowsAll = [];
+$validWlIds = [];
 for ($i = count($entries) - 1; $i >= 0; $i--) {
     $r = $entries[$i];
+    $wlRowId = trim((string)($r['waitlistId'] ?? ''));
+    if ($wlRowId !== '') {
+        $validWlIds[$wlRowId] = true;
+    }
     [$tsFormatted, $dayMsk] = $formatMskFn((string)($r['ts'] ?? ''));
+    $wlNoteInfo = ($wlRowId !== '' && isset($notesMap['wl:' . $wlRowId])) ? $notesMap['wl:' . $wlRowId] : ['note' => '', 'ts' => ''];
+    [$wlNoteTsFormatted] = $formatMskFn((string)$wlNoteInfo['ts']);
     $r['_tsFormatted'] = $tsFormatted;
     $r['_dayMsk'] = $dayMsk;
     $r['_utm'] = is_array($r['utm'] ?? null) ? $r['utm'] : [];
+    $r['_managerNote'] = (string)$wlNoteInfo['note'];
+    $r['_managerNoteTs'] = $wlNoteTsFormatted;
 
     $wlKeys = [];
     $wlEmail = trim((string)($r['email'] ?? ''));
@@ -397,6 +432,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     $csrfOk = hash_equals((string)$_SESSION['wl_csrf'], (string)($_POST['csrf'] ?? ''));
 
+    if ($action === 'save_note') {
+        header('Content-Type: application/json; charset=utf-8');
+        if (!$csrfOk) {
+            http_response_code(403);
+            echo json_encode(['ok' => false, 'error' => 'Сессия устарела — обновите страницу.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $rowType = trim((string)($_POST['rowType'] ?? ''));
+        $rowId = trim((string)($_POST['rowId'] ?? ''));
+        $isKnownRow = ($rowType === 'wl' && isset($validWlIds[$rowId]))
+            || ($rowType === 'hr' && isset($validHrIds[$rowId]));
+        if (!$isKnownRow || strlen($rowId) > 64 || !preg_match('/^[A-Za-z0-9_-]+$/', $rowId)) {
+            http_response_code(404);
+            echo json_encode(['ok' => false, 'error' => 'Запись не найдена.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $rawNote = (string)($_POST['note'] ?? '');
+        $cleanNote = str_replace(["\r\n", "\r"], "\n", $rawNote);
+        $cleanNote = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $cleanNote);
+        if (!is_string($cleanNote)) {
+            $cleanNote = '';
+        }
+        $cleanNote = trim($cleanNote);
+        if (function_exists('mb_substr')) {
+            $cleanNote = mb_substr($cleanNote, 0, 1000, 'UTF-8');
+        } else {
+            $cleanNote = substr($cleanNote, 0, 1000);
+        }
+        $nowMsk = ev_msk_now();
+        $res = ev_append_jsonl('hr_retreat_table_notes.jsonl', [
+            'ts' => $nowMsk->format(DATE_ATOM),
+            'key' => $rowType . ':' . $rowId,
+            'rowType' => $rowType,
+            'rowId' => $rowId,
+            'note' => $cleanNote,
+        ]);
+        if (empty($res['ok'])) {
+            http_response_code(500);
+            echo json_encode(['ok' => false, 'error' => 'Не удалось записать заметку на сервер.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        echo json_encode([
+            'ok' => true,
+            'note' => $cleanNote,
+            'updatedAt' => $cleanNote !== '' ? $nowMsk->format('d.m.Y H:i') : '',
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     if ($csrfOk && $action === 'logout') {
         $_SESSION = [];
         session_destroy();
@@ -423,7 +507,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'Номер записи', 'Дата (МСК)', 'ФИО', 'Почта', 'Телефон', 'Ник в Telegram',
             'Статус оплаты', 'Сумма оплаты (₽)', 'Заявка на сайте',
             'Почему хотите на HR-ретрит?', 'Согласие ПДн (152-ФЗ)', 'Публичная оферта', 'Рассылка (38-ФЗ)',
-            'Ред. документов', 'UTM / Метки'
+            'Ред. документов', 'UTM / Метки', 'Комментарий менеджера'
         ], ';');
 
         foreach ($wlRowsAll as $r) {
@@ -445,6 +529,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 !empty($r['marketingConsent']) ? 'Да' : 'Нет',
                 $safeCsvCell($r['consentVersion'] ?? ''),
                 $safeCsvCell(!empty($r['_utm']) ? json_encode($r['_utm'], JSON_UNESCAPED_UNICODE) : ''),
+                $safeCsvCell($r['_managerNote']),
             ], ';');
         }
         fclose($out);
@@ -459,7 +544,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         fputcsv($out, [
             'Номер заявки', 'Дата (МСК)', 'Формат', 'Имя', 'Контакт', 'Email', 'Компания / ИНН',
             'Тариф (₽)', 'Статус оплаты', 'Платёжный шлюз', 'Дата оплаты (МСК)',
-            'Согласие ПДн', 'Публичная оферта', 'Рассылка (38-ФЗ)', 'Комментарий', 'UTM / Метки'
+            'Согласие ПДн', 'Публичная оферта', 'Рассылка (38-ФЗ)', 'Комментарий', 'UTM / Метки', 'Комментарий менеджера'
         ], ';');
 
         foreach ($siteRowsAll as $r) {
@@ -482,6 +567,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 !empty($r['marketingConsent']) ? 'Да' : 'Нет',
                 $safeCsvCell($r['comment'] ?? ''),
                 $safeCsvCell(!empty($r['_utm']) ? json_encode($r['_utm'], JSON_UNESCAPED_UNICODE) : ''),
+                $safeCsvCell($r['_managerNote']),
             ], ';');
         }
         fclose($out);
@@ -526,6 +612,7 @@ foreach ($wlRowsAll as $r) {
             (string)($r['telegram'] ?? ''),
             (string)($r['motivation'] ?? ''),
             (string)$r['_payLeadId'],
+            (string)$r['_managerNote'],
             json_encode($r['_utm'], JSON_UNESCAPED_UNICODE),
         ]));
         if (!$strposFn($hay, $lowerFn($searchQuery))) {
@@ -569,6 +656,7 @@ foreach ($siteRowsAll as $r) {
             (string)($r['email'] ?? ''),
             (string)($r['company'] ?? ''),
             (string)($r['comment'] ?? ''),
+            (string)$r['_managerNote'],
             json_encode($r['_utm'], JSON_UNESCAPED_UNICODE),
         ]));
         if (!$strposFn($hay, $lowerFn($searchQuery))) {
@@ -624,6 +712,18 @@ foreach ($siteRowsAll as $r) {
     .wl-motivation { max-width: 320px; white-space: pre-wrap; line-height: 1.45; color: #263431; }
     .wl-copy-msg { font-size: 13px; color: #0f5c43; font-weight: 600; display: none; }
     .wl-readonly-note { background: #f2f7f5; border: 1px solid #c6dcd5; color: #144e46; padding: 10px 14px; border-radius: 11px; font-size: 13px; margin-bottom: 16px; }
+    .wl-note-cell { min-width: 220px; width: 250px; }
+    .wl-note-box { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .wl-note-input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 56px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 9px; font-family: inherit; font-size: 12.5px; line-height: 1.4; color: #1e2c29; background: var(--bg-soft); resize: vertical; transition: border-color 0.15s ease, background-color 0.15s ease; }
+    .wl-note-input:focus { outline: none; border-color: #144e46; background: #ffffff; }
+    .wl-note-input.is-dirty { border-color: #b88b3b; background: #fffdf8; }
+    .wl-note-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 20px; }
+    .wl-note-status { font-size: 11px; color: var(--ink-muted); line-height: 1.25; }
+    .wl-note-status.is-ok { color: #0f5c43; font-weight: 600; }
+    .wl-note-status.is-err { color: #8c261c; font-weight: 600; }
+    .wl-note-save { appearance: none; border: 1px solid #144e46; background: #144e46; color: #ffffff; border-radius: 7px; padding: 2px 9px; font-family: inherit; font-size: 11px; font-weight: 600; cursor: pointer; display: none; white-space: nowrap; }
+    .wl-note-save.is-visible { display: inline-flex; align-items: center; }
+    .wl-note-save:disabled { opacity: 0.6; cursor: wait; }
   </style>
 </head>
 <body>
@@ -683,7 +783,7 @@ foreach ($siteRowsAll as $r) {
 
       <form class="wl-filters" method="GET" action="./">
         <input type="hidden" name="tab" value="waitlist">
-        <input type="search" name="q" value="<?= $h($searchQuery) ?>" placeholder="Поиск по ФИО, почте, телефону, Telegram, запросу или UTM">
+        <input type="search" name="q" value="<?= $h($searchQuery) ?>" placeholder="Поиск по ФИО, почте, телефону, Telegram, запросу, комментарию или UTM">
         <select name="promo">
           <option value="all" <?= $wlFilterPromo === 'all' ? 'selected' : '' ?>>Все согласия на рассылку</option>
           <option value="yes" <?= $wlFilterPromo === 'yes' ? 'selected' : '' ?>>Рассылка 38-ФЗ: Да</option>
@@ -714,6 +814,7 @@ foreach ($siteRowsAll as $r) {
                 <th>Telegram</th>
                 <th>Оплата на сайте</th>
                 <th>Почему хотите на HR-ретрит?</th>
+                <th>Комментарий</th>
                 <th>Согласия (152-ФЗ / 38-ФЗ)</th>
                 <th>UTM-метки</th>
               </tr>
@@ -740,6 +841,7 @@ foreach ($siteRowsAll as $r) {
                 data-c6="<?= $h($stText . ($r['_payAmount'] > 0 ? ' (' . $r['_payAmount'] . ' ₽)' : '')) ?>"
                 data-c7="<?= $h(str_replace(["\r", "\n", "\t"], ' ', (string)($r['motivation'] ?? ''))) ?>"
                 data-c8="<?= !empty($r['marketingConsent']) ? 'Да' : 'Нет' ?>"
+                data-c9="<?= $h(str_replace(["\r", "\n", "\t"], ' ', (string)$r['_managerNote'])) ?>"
               >
                 <td style="white-space:nowrap;">
                   <strong><?= $h($wlId) ?></strong><br>
@@ -773,6 +875,19 @@ foreach ($siteRowsAll as $r) {
                   <?php endif; ?>
                 </td>
                 <td><div class="wl-motivation"><?= $h($r['motivation'] ?? '') ?></div></td>
+                <td class="wl-note-cell">
+                  <?php if ($wlId !== '—' && $wlId !== ''): ?>
+                    <div class="wl-note-box" data-note-type="wl" data-note-id="<?= $h($wlId) ?>">
+                      <textarea class="wl-note-input" rows="2" maxlength="1000" aria-label="Комментарий по <?= $h($r['name'] ?? $wlId) ?>" placeholder="Добавить заметку…"><?= $h($r['_managerNote']) ?></textarea>
+                      <div class="wl-note-meta">
+                        <span class="wl-note-status"><?= ($r['_managerNote'] !== '' && $r['_managerNoteTs'] !== '') ? ('Изм. ' . $h($r['_managerNoteTs'])) : 'Автосохранение' ?></span>
+                        <button type="button" class="wl-note-save">Сохранить</button>
+                      </div>
+                    </div>
+                  <?php else: ?>
+                    <span style="color:var(--ink-muted);font-size:12px;">—</span>
+                  <?php endif; ?>
+                </td>
                 <td style="white-space:nowrap;font-size:12.5px;">
                   ПДн + Оферта: <strong><?= (!empty($r['pdnConsent']) && !empty($r['offerConsent'])) ? '✓' : '—' ?></strong><br>
                   <span class="wl-badge <?= !empty($r['marketingConsent']) ? 'wl-badge-yes' : 'wl-badge-no' ?>">
@@ -807,7 +922,7 @@ foreach ($siteRowsAll as $r) {
       </div>
 
       <div class="wl-readonly-note">
-        <strong>Режим просмотра:</strong> статусы онлайн-оплат ЮKassa обновляются автоматически после подтверждения платёжного шлюза.
+        <strong>Статусы оплат — автообновление:</strong> онлайн-оплаты ЮKassa фиксируются автоматически после подтверждения платёжного шлюза и защищены от случайных правок. В колонке «Комментарий» можно вписывать рабочие заметки — они сохраняются сами.
       </div>
 
       <div class="wl-kpi-grid">
@@ -820,7 +935,7 @@ foreach ($siteRowsAll as $r) {
 
       <form class="wl-filters" method="GET" action="./">
         <input type="hidden" name="tab" value="payments">
-        <input type="search" name="q" value="<?= $h($searchQuery) ?>" placeholder="Поиск по номеру HR-..., имени, контакту, почте, компании или UTM">
+        <input type="search" name="q" value="<?= $h($searchQuery) ?>" placeholder="Поиск по номеру HR-..., имени, контакту, почте, компании, комментарию или UTM">
         <select name="mode">
           <option value="all" <?= $payFilterMode === 'all' ? 'selected' : '' ?>>Все форматы (B2C + B2B)</option>
           <option value="b2c" <?= $payFilterMode === 'b2c' ? 'selected' : '' ?>>Только физлица (B2C)</option>
@@ -849,6 +964,7 @@ foreach ($siteRowsAll as $r) {
                 <th>Участник и контакты</th>
                 <th>Формат / Компания</th>
                 <th>Сумма и статус оплаты</th>
+                <th>Комментарий</th>
                 <th>Согласия и UTM</th>
               </tr>
             </thead>
@@ -870,6 +986,7 @@ foreach ($siteRowsAll as $r) {
                 data-c6="<?= (int)$r['_payAmount'] ?>"
                 data-c7="<?= $h($stText) ?>"
                 data-c8="<?= $h($prov) ?>"
+                data-c9="<?= $h(str_replace(["\r", "\n", "\t"], ' ', (string)$r['_managerNote'])) ?>"
               >
                 <td style="white-space:nowrap;">
                   <strong><?= $h($lid) ?></strong><br>
@@ -900,6 +1017,19 @@ foreach ($siteRowsAll as $r) {
                     <span class="wl-badge wl-badge-wait">Ожидает<?= $prov !== '' ? ' · ' . $h($prov) : '' ?></span>
                   <?php endif; ?>
                 </td>
+                <td class="wl-note-cell">
+                  <?php if ($lid !== '—' && $lid !== ''): ?>
+                    <div class="wl-note-box" data-note-type="hr" data-note-id="<?= $h($lid) ?>">
+                      <textarea class="wl-note-input" rows="2" maxlength="1000" aria-label="Комментарий по заявке <?= $h($lid) ?>" placeholder="Добавить заметку…"><?= $h($r['_managerNote']) ?></textarea>
+                      <div class="wl-note-meta">
+                        <span class="wl-note-status"><?= ($r['_managerNote'] !== '' && $r['_managerNoteTs'] !== '') ? ('Изм. ' . $h($r['_managerNoteTs'])) : 'Автосохранение' ?></span>
+                        <button type="button" class="wl-note-save">Сохранить</button>
+                      </div>
+                    </div>
+                  <?php else: ?>
+                    <span style="color:var(--ink-muted);font-size:12px;">—</span>
+                  <?php endif; ?>
+                </td>
                 <td style="font-size:12.5px;color:var(--ink-muted);">
                   ПДн / Оферта: <strong><?= (!empty($r['pdnConsent']) && !empty($r['offerConsent'])) ? '✓' : '—' ?></strong><br>
                   Рассылка 38-ФЗ: <strong><?= !empty($r['marketingConsent']) ? 'Да' : 'Нет' ?></strong>
@@ -919,28 +1049,150 @@ foreach ($siteRowsAll as $r) {
       const btn = document.getElementById('wlCopyTableBtn');
       const msg = document.getElementById('wlCopyMsg');
       const tbl = document.getElementById('wlDataTable');
-      if (!btn || !tbl) return;
+      const csrfToken = <?= json_encode((string)$_SESSION['wl_csrf'], JSON_UNESCAPED_UNICODE) ?>;
 
-      btn.addEventListener('click', async () => {
-        const mode = tbl.getAttribute('data-copy-mode') || 'waitlist';
-        const header = mode === 'payments'
-          ? ['Номер', 'Дата (МСК)', 'Формат', 'Имя', 'Контакт', 'Email', 'Сумма (₽)', 'Статус оплаты', 'Шлюз']
-          : ['Номер', 'Дата (МСК)', 'ФИО', 'Почта', 'Телефон', 'Telegram', 'Оплата на сайте', 'Почему хотите на HR-ретрит?', 'Рассылка 38-ФЗ'];
-        const lines = [header.join('\t')];
-        tbl.querySelectorAll('tbody tr').forEach((tr) => {
-          const cols = [];
-          for (let i = 0; i < header.length; i++) {
-            cols.push(tr.getAttribute('data-c' + i) || '');
-          }
-          lines.push(cols.join('\t'));
+      if (btn && tbl) {
+        btn.addEventListener('click', async () => {
+          const mode = tbl.getAttribute('data-copy-mode') || 'waitlist';
+          const header = mode === 'payments'
+            ? ['Номер', 'Дата (МСК)', 'Формат', 'Имя', 'Контакт', 'Email', 'Сумма (₽)', 'Статус оплаты', 'Шлюз', 'Комментарий менеджера']
+            : ['Номер', 'Дата (МСК)', 'ФИО', 'Почта', 'Телефон', 'Telegram', 'Оплата на сайте', 'Почему хотите на HR-ретрит?', 'Рассылка 38-ФЗ', 'Комментарий менеджера'];
+          const lines = [header.join('\t')];
+          tbl.querySelectorAll('tbody tr').forEach((tr) => {
+            const cols = [];
+            for (let i = 0; i < header.length; i++) {
+              cols.push(tr.getAttribute('data-c' + i) || '');
+            }
+            lines.push(cols.join('\t'));
+          });
+          try {
+            await navigator.clipboard.writeText(lines.join('\n'));
+            if (msg) {
+              msg.style.display = 'inline';
+              setTimeout(() => { msg.style.display = 'none'; }, 2600);
+            }
+          } catch (_) {}
         });
-        try {
-          await navigator.clipboard.writeText(lines.join('\n'));
-          if (msg) {
-            msg.style.display = 'inline';
-            setTimeout(() => { msg.style.display = 'none'; }, 2600);
+      }
+
+      const normNote = (s) => s.replace(/\r\n|\r/g, '\n').trim();
+      const pendingBoxes = new Set();
+
+      document.querySelectorAll('.wl-note-box').forEach((box) => {
+        const input = box.querySelector('.wl-note-input');
+        const statusEl = box.querySelector('.wl-note-status');
+        const saveBtn = box.querySelector('.wl-note-save');
+        const rowType = box.getAttribute('data-note-type') || '';
+        const rowId = box.getAttribute('data-note-id') || '';
+        const tr = box.closest('tr');
+        if (!input || !statusEl || !saveBtn || !rowType || !rowId) return;
+
+        let savedVal = normNote(input.value);
+        let timerId = null;
+        let seq = 0;
+
+        const setStatus = (text, cls) => {
+          statusEl.textContent = text;
+          statusEl.classList.remove('is-ok', 'is-err');
+          if (cls) statusEl.classList.add(cls);
+        };
+
+        const doSave = async () => {
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
           }
-        } catch (_) {}
+          const current = normNote(input.value);
+          if (current === savedVal) {
+            input.classList.remove('is-dirty');
+            saveBtn.classList.remove('is-visible');
+            pendingBoxes.delete(box);
+            return;
+          }
+          const mySeq = ++seq;
+          saveBtn.disabled = true;
+          pendingBoxes.add(box);
+          setStatus('Сохранение…', '');
+
+          try {
+            const body = new URLSearchParams();
+            body.set('action', 'save_note');
+            body.set('csrf', csrfToken);
+            body.set('rowType', rowType);
+            body.set('rowId', rowId);
+            body.set('note', current);
+
+            const resp = await fetch('./', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+              credentials: 'same-origin',
+              body: body.toString(),
+            });
+            const data = await resp.json().catch(() => null);
+            if (mySeq !== seq) return;
+
+            if (!resp.ok || !data || !data.ok) {
+              setStatus((data && data.error) ? data.error : 'Ошибка сохранения', 'is-err');
+              saveBtn.classList.add('is-visible');
+              return;
+            }
+            savedVal = normNote(String(data.note || ''));
+            if (tr) {
+              tr.setAttribute('data-c9', savedVal.replace(/[\r\n\t]+/g, ' '));
+            }
+            if (normNote(input.value) === savedVal) {
+              input.classList.remove('is-dirty');
+              saveBtn.classList.remove('is-visible');
+              pendingBoxes.delete(box);
+              setStatus(savedVal !== '' ? ('Сохранено ✓ · ' + (data.updatedAt || '')) : 'Очищено ✓', 'is-ok');
+            }
+          } catch (_) {
+            if (mySeq !== seq) return;
+            setStatus('Нет связи с сервером', 'is-err');
+            saveBtn.classList.add('is-visible');
+          } finally {
+            if (mySeq === seq) saveBtn.disabled = false;
+          }
+        };
+
+        input.addEventListener('input', () => {
+          const isDirty = normNote(input.value) !== savedVal;
+          input.classList.toggle('is-dirty', isDirty);
+          saveBtn.classList.toggle('is-visible', isDirty);
+          if (isDirty) {
+            pendingBoxes.add(box);
+            setStatus('Есть изменения…', '');
+            if (timerId !== null) clearTimeout(timerId);
+            timerId = setTimeout(doSave, 900);
+          } else {
+            pendingBoxes.delete(box);
+            if (timerId !== null) {
+              clearTimeout(timerId);
+              timerId = null;
+            }
+            setStatus('Без изменений', '');
+          }
+        });
+
+        input.addEventListener('blur', () => {
+          if (normNote(input.value) !== savedVal) doSave();
+        });
+
+        input.addEventListener('keydown', (e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+            e.preventDefault();
+            doSave();
+          }
+        });
+
+        saveBtn.addEventListener('click', doSave);
+      });
+
+      window.addEventListener('beforeunload', (e) => {
+        if (pendingBoxes.size > 0) {
+          e.preventDefault();
+          e.returnValue = '';
+        }
       });
     })();
   </script>
