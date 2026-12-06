@@ -35,6 +35,12 @@ function ev_active_price_rub(?DateTimeImmutable $now = null): int
     return 75000;
 }
 
+/** Временное закрытие анкеты /waitlist/ (302 -> https://evitchak.ru/). Для повторного открытия поменять на false. */
+function ev_waitlist_is_closed(): bool
+{
+    return true;
+}
+
 function ev_candidate_dirs(): array
 {
     return [

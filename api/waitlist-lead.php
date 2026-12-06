@@ -98,6 +98,17 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
+if (ev_waitlist_is_closed()) {
+    http_response_code(410);
+    echo json_encode([
+        'ok' => false,
+        'closed' => true,
+        'redirectUrl' => 'https://evitchak.ru/',
+        'error' => 'Запись в лист ожидания сейчас закрыта. Регистрация и оплата открыты на основном сайте https://evitchak.ru/.',
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    exit;
+}
+
 $raw = file_get_contents('php://input');
 $data = json_decode($raw ?: '{}', true);
 if (!is_array($data)) {
