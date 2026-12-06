@@ -28,7 +28,7 @@ function ev_active_price_rub(?DateTimeImmutable $now = null): int
     if ($now <= $earlyDeadline) {
         return 50000;
     }
-    $midDeadline = new DateTimeImmutable('2026-12-23 23:59:59', $tz);
+    $midDeadline = new DateTimeImmutable('2026-12-20 23:59:59', $tz);
     if ($now <= $midDeadline) {
         return 63000;
     }

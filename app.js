@@ -18,15 +18,15 @@
     midPriceRub: 63000,
     standardPriceRub: 75000,
     earlyDeadlineLabel: '6 декабря',
-    midDeadlineLabel: '23 декабря',
+    midDeadlineLabel: '20 декабря',
     consentStorageKey: 'vitchak_cookie_consent_v1',
   };
 
   const EARLY_DEADLINE_MS = Date.parse('2026-12-06T23:59:59+03:00');
-  const MID_DEADLINE_MS = Date.parse('2026-12-23T23:59:59+03:00');
+  const MID_DEADLINE_MS = Date.parse('2026-12-20T23:59:59+03:00');
   let metrikaLoaded = false;
 
-  /** Определяет текущую тарифную фазу: early (до 06.12 — 50к), mid (07.12–23.12 — 63к), standard (с 24.12 — 75к) */
+  /** Определяет текущую тарифную фазу: early (до 06.12 — 50к), mid (07.12–20.12 — 63к), standard (с 21.12 — 75к) */
   function getPricingPhase() {
     try {
       const previewPhase = new URLSearchParams(window.location.search).get('phase');

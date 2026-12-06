@@ -214,7 +214,7 @@ if (!ev_wl_check_rate_limit($clientIp, time())) {
 
 $mskNow = ev_msk_now();
 $waitlistId = 'WL-' . $mskNow->format('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
-$consentVersion = '2026-12-02';
+$consentVersion = '2026-12-06';
 
 $utm = is_array($data['utm'] ?? null) ? $data['utm'] : [];
 $utmText = json_encode($utm, JSON_UNESCAPED_UNICODE);
