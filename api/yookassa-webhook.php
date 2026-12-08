@@ -96,6 +96,9 @@ if ($status === 'succeeded' && $paidFlag) {
         'Дата (МСК): ' . $mskNow->format('Y-m-d H:i:s'),
     ]);
     ev_send_email($subj, $body, (string)$leadEmail);
+    if ($lead !== null) {
+        ev_send_payment_confirmation_once($lead, 'yookassa_webhook');
+    }
 } elseif ($status === 'canceled') {
     ev_append_jsonl('hr_retreat_payments.jsonl', [
         'ts' => $mskNow->format(DATE_ATOM),

@@ -209,21 +209,27 @@ function ev_load_smtp_config(): array
     return $cfg;
 }
 
-function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = ''): array
+function ev_send_to_email(string $toEmail, string $subjectRaw, string $bodyText, string $replyTo = ''): array
 {
-    $cfg = ev_load_smtp_config();
-    $subjectEncoded = '=?UTF-8?B?' . base64_encode($subjectRaw) . '?=';
-    $replyValid = filter_var($replyTo, FILTER_VALIDATE_EMAIL) ? $replyTo : '';
+    $toValid = filter_var(trim($toEmail), FILTER_VALIDATE_EMAIL) ? trim($toEmail) : '';
+    if ($toValid === '') {
+        return ['sent' => false, 'method' => 'invalid_email', 'error' => 'Invalid recipient email'];
+    }
 
-    $sendSmtp = static function (array $smtp, string $subjHeader, string $body, string $reply): bool {
+    $cfg = ev_load_smtp_config();
+    $subjectClean = ev_clean_line($subjectRaw);
+    $subjectEncoded = '=?UTF-8?B?' . base64_encode($subjectClean) . '?=';
+    $replyValid = filter_var(trim($replyTo), FILTER_VALIDATE_EMAIL) ? trim($replyTo) : '';
+    $bodyNormalized = str_replace("\n", "\r\n", str_replace(["\r\n", "\r"], "\n", $bodyText));
+
+    $sendSmtp = static function (array $smtp, string $rcptTo, string $subjHeader, string $body, string $reply): array {
         $pass = (string)($smtp['pass'] ?? '');
         if ($pass === '') {
-            return false;
+            return ['ok' => false, 'error' => 'SMTP password not configured'];
         }
         $host = (string)$smtp['host'];
         $port = (int)$smtp['port'];
         $user = (string)$smtp['user'];
-        $to   = (string)$smtp['to'];
 
         $ctx = stream_context_create([
             'ssl' => [
@@ -232,11 +238,11 @@ function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = '
                 'peer_name' => $host,
             ],
         ]);
-        $sock = @stream_socket_client("ssl://{$host}:{$port}", $errno, $errstr, 4, STREAM_CLIENT_CONNECT, $ctx);
+        $sock = @stream_socket_client("ssl://{$host}:{$port}", $errno, $errstr, 8, STREAM_CLIENT_CONNECT, $ctx);
         if (!$sock) {
-            return false;
+            return ['ok' => false, 'error' => "SMTP connect failed: {$errno} {$errstr}"];
         }
-        stream_set_timeout($sock, 4);
+        stream_set_timeout($sock, 8);
 
         $readResp = static function ($fp): array {
             $lines = '';
@@ -252,27 +258,34 @@ function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = '
                     break;
                 }
             }
-            return [$code, $lines];
+            return [$code, trim($lines)];
         };
-        $cmd = static function ($fp, string $command, int $expected) use ($readResp): bool {
+        $cmd = static function ($fp, string $command, int $expected) use ($readResp): array {
             fwrite($fp, $command . "\r\n");
-            [$code] = $readResp($fp);
-            return $code === $expected;
+            [$code, $resp] = $readResp($fp);
+            return [$code === $expected, $code, $resp];
         };
 
         try {
-            [$greet] = $readResp($sock);
+            [$greet, $greetMsg] = $readResp($sock);
             if ($greet !== 220) {
-                return false;
+                return ['ok' => false, 'error' => "SMTP greet {$greet}: {$greetMsg}"];
             }
             $ehloHost = preg_replace('/[^a-zA-Z0-9.-]/', '', (string)($_SERVER['HTTP_HOST'] ?? 'evitchak.ru')) ?: 'evitchak.ru';
-            if (!$cmd($sock, "EHLO {$ehloHost}", 250)) return false;
-            if (!$cmd($sock, 'AUTH LOGIN', 334)) return false;
-            if (!$cmd($sock, base64_encode($user), 334)) return false;
-            if (!$cmd($sock, base64_encode($pass), 235)) return false;
-            if (!$cmd($sock, "MAIL FROM:<{$user}>", 250)) return false;
-            if (!$cmd($sock, "RCPT TO:<{$to}>", 250)) return false;
-            if (!$cmd($sock, 'DATA', 354)) return false;
+            [$ok, $c, $m] = $cmd($sock, "EHLO {$ehloHost}", 250);
+            if (!$ok) return ['ok' => false, 'error' => "EHLO {$c}: {$m}"];
+            [$ok, $c, $m] = $cmd($sock, 'AUTH LOGIN', 334);
+            if (!$ok) return ['ok' => false, 'error' => "AUTH {$c}: {$m}"];
+            [$ok, $c, $m] = $cmd($sock, base64_encode($user), 334);
+            if (!$ok) return ['ok' => false, 'error' => "USER {$c}: {$m}"];
+            [$ok, $c, $m] = $cmd($sock, base64_encode($pass), 235);
+            if (!$ok) return ['ok' => false, 'error' => "PASS {$c}"];
+            [$ok, $c, $m] = $cmd($sock, "MAIL FROM:<{$user}>", 250);
+            if (!$ok) return ['ok' => false, 'error' => "MAIL FROM {$c}: {$m}"];
+            [$ok, $c, $m] = $cmd($sock, "RCPT TO:<{$rcptTo}>", 250);
+            if (!$ok) return ['ok' => false, 'error' => "RCPT TO {$c}: {$m}"];
+            [$ok, $c, $m] = $cmd($sock, 'DATA', 354);
+            if (!$ok) return ['ok' => false, 'error' => "DATA {$c}: {$m}"];
 
             $fromName = '=?UTF-8?B?' . base64_encode('Школа Елены Витчак') . '?=';
             $userDomain = (strpos($user, '@') !== false) ? substr(strrchr($user, '@'), 1) : 'evitchak.ru';
@@ -280,7 +293,7 @@ function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = '
             $headers = [
                 'Date: ' . date('r'),
                 "From: {$fromName} <{$user}>",
-                "To: <{$to}>",
+                "To: <{$rcptTo}>",
                 "Subject: {$subjHeader}",
                 "Message-ID: {$msgId}",
                 'MIME-Version: 1.0',
@@ -292,16 +305,19 @@ function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = '
             }
             $payload = implode("\r\n", $headers) . "\r\n\r\n" . chunk_split(base64_encode($body)) . "\r\n.";
             fwrite($sock, $payload . "\r\n");
-            [$dataCode] = $readResp($sock);
+            [$dataCode, $dataMsg] = $readResp($sock);
             @fwrite($sock, "QUIT\r\n");
-            return $dataCode === 250;
+            return $dataCode === 250
+                ? ['ok' => true, 'error' => '']
+                : ['ok' => false, 'error' => "DATA END {$dataCode}: {$dataMsg}"];
         } finally {
             @fclose($sock);
         }
     };
 
-    if ($sendSmtp($cfg, $subjectEncoded, $bodyText, $replyValid)) {
-        return ['sent' => true, 'method' => 'smtp'];
+    $smtpRes = $sendSmtp($cfg, $toValid, $subjectEncoded, $bodyNormalized, $replyValid);
+    if (!empty($smtpRes['ok'])) {
+        return ['sent' => true, 'method' => 'smtp', 'error' => ''];
     }
 
     $fallbackFrom = !empty($cfg['user']) ? (string)$cfg['user'] : 'no-reply@evitchak.ru';
@@ -309,11 +325,146 @@ function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = '
         . ($replyValid !== '' ? "Reply-To: {$replyValid}\r\n" : '')
         . "MIME-Version: 1.0\r\n"
         . "Content-Type: text/plain; charset=utf-8\r\n";
-    $mailSent = @mail((string)$cfg['to'], $subjectEncoded, $bodyText, $fallbackHeaders, "-f{$fallbackFrom}");
+    $mailSent = @mail($toValid, $subjectEncoded, $bodyNormalized, $fallbackHeaders, "-f{$fallbackFrom}");
     return [
         'sent' => (bool)$mailSent,
         'method' => $mailSent ? 'sendmail' : 'none',
+        'error' => $mailSent ? '' : (string)($smtpRes['error'] ?? 'mail() failed'),
     ];
+}
+
+function ev_send_email(string $subjectRaw, string $bodyText, string $replyTo = ''): array
+{
+    $cfg = ev_load_smtp_config();
+    return ev_send_to_email((string)$cfg['to'], $subjectRaw, $bodyText, $replyTo);
+}
+
+function ev_lead_email(array $lead): string
+{
+    $email = trim((string)($lead['email'] ?? ''));
+    if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return $email;
+    }
+    $contact = trim((string)($lead['contact'] ?? ''));
+    if ($contact !== '' && filter_var($contact, FILTER_VALIDATE_EMAIL)) {
+        return $contact;
+    }
+    return '';
+}
+
+function ev_paid_confirm_template(): array
+{
+    return [
+        'campaignId' => 'payment_confirmed_v1',
+        'subject' => 'Оплата получена · «HR-Ретрит: следующий уровень» — Школа Елены Витчак',
+        'body' => "Добрый день!\n\n"
+            . "Оплата получена. Благодарим Вас за проявленный интерес к интенсиву «HR-Ретрит: следующий уровень» Школы Елены Витчак! Дальнейшие инструкции и приглашение в закрытое сообщество будут направлены позже. До встречи на Ретрите!\n\n"
+            . "С уважением,\n"
+            . "Команда Елены Витчак\n"
+            . "hr.retrit@yandex.ru",
+    ];
+}
+
+function ev_client_email_state(): array
+{
+    $events = ev_read_jsonl('hr_retreat_client_emails.jsonl');
+    $byLead = [];
+    $byEmail = [];
+    $campaigns = [];
+    foreach ($events as $ev) {
+        $cid = trim((string)($ev['campaignId'] ?? ''));
+        $lid = trim((string)($ev['leadId'] ?? ''));
+        $em = strtolower(trim((string)($ev['email'] ?? '')));
+        if ($cid === '') {
+            continue;
+        }
+        if (!isset($campaigns[$cid])) {
+            $campaigns[$cid] = [
+                'campaignId' => $cid,
+                'subject' => (string)($ev['subject'] ?? ''),
+                'sentCount' => 0,
+                'errCount' => 0,
+                'lastTs' => (string)($ev['ts'] ?? ''),
+            ];
+        }
+        if (!empty($ev['ts'])) {
+            $campaigns[$cid]['lastTs'] = (string)$ev['ts'];
+        }
+        if (!empty($ev['sent'])) {
+            $campaigns[$cid]['sentCount']++;
+            if ($lid !== '') {
+                $byLead[$lid][$cid] = $ev;
+            }
+            if ($em !== '') {
+                $byEmail[$em][$cid] = $ev;
+            }
+        } else {
+            $campaigns[$cid]['errCount']++;
+        }
+    }
+    return [
+        'byLead' => $byLead,
+        'byEmail' => $byEmail,
+        'campaigns' => $campaigns,
+    ];
+}
+
+function ev_send_campaign_email_once(array $lead, string $campaignId, string $subject, string $bodyText, string $trigger = 'auto', ?array &$stateCache = null): array
+{
+    $leadId = trim((string)($lead['leadId'] ?? ''));
+    $toEmail = ev_lead_email($lead);
+    if ($toEmail === '') {
+        return ['sent' => false, 'skipped' => 'no_email', 'email' => '', 'method' => '', 'error' => ''];
+    }
+    $emailKey = strtolower($toEmail);
+    if ($stateCache === null) {
+        $stateCache = ev_client_email_state();
+    }
+    if (($leadId !== '' && isset($stateCache['byLead'][$leadId][$campaignId]))
+        || isset($stateCache['byEmail'][$emailKey][$campaignId])) {
+        return ['sent' => false, 'skipped' => 'already_sent', 'email' => $toEmail, 'method' => '', 'error' => ''];
+    }
+
+    $cfg = ev_load_smtp_config();
+    $replyTo = trim((string)($cfg['to'] ?? ''));
+    if ($replyTo === '') {
+        $replyTo = trim((string)($cfg['user'] ?? ''));
+    }
+
+    $res = ev_send_to_email($toEmail, $subject, $bodyText, $replyTo);
+    $rec = [
+        'ts' => ev_msk_now()->format(DATE_ATOM),
+        'leadId' => $leadId,
+        'email' => $toEmail,
+        'campaignId' => $campaignId,
+        'subject' => ev_clean_line($subject),
+        'trigger' => $trigger,
+        'sent' => !empty($res['sent']),
+        'method' => (string)($res['method'] ?? ''),
+        'error' => (string)($res['error'] ?? ''),
+    ];
+    ev_append_jsonl('hr_retreat_client_emails.jsonl', $rec);
+
+    if (!empty($res['sent'])) {
+        if ($leadId !== '') {
+            $stateCache['byLead'][$leadId][$campaignId] = $rec;
+        }
+        $stateCache['byEmail'][$emailKey][$campaignId] = $rec;
+    }
+
+    return [
+        'sent' => !empty($res['sent']),
+        'skipped' => '',
+        'email' => $toEmail,
+        'method' => (string)($res['method'] ?? ''),
+        'error' => (string)($res['error'] ?? ''),
+    ];
+}
+
+function ev_send_payment_confirmation_once(array $lead, string $trigger = 'auto', ?array &$stateCache = null): array
+{
+    $tpl = ev_paid_confirm_template();
+    return ev_send_campaign_email_once($lead, $tpl['campaignId'], $tpl['subject'], $tpl['body'], $trigger, $stateCache);
 }
 
 function ev_load_payment_config(): array
