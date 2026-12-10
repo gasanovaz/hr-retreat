@@ -277,9 +277,7 @@
       if (isB2b) {
         labelPrefix = 'Запросить счёт на компанию ';
       } else {
-        labelPrefix = phase !== 'standard'
-          ? 'Отправить заявку и перейти к оплате '
-          : 'Перейти к онлайн-оплате ';
+        labelPrefix = 'Перейти к онлайн-оплате ';
       }
       const priceSpan = document.createElement('span');
       priceSpan.style.whiteSpace = 'nowrap';
@@ -366,6 +364,13 @@
   const feedback = document.getElementById('formFeedback');
   if (form && feedback) {
     const formLoadedAt = Date.now();
+    window.addEventListener('pageshow', (ev) => {
+      if (ev.persisted && submitLeadBtn) {
+        submitLeadBtn.disabled = false;
+        const modeNow = document.querySelector('input[name="payer_type"]:checked')?.value || 'b2c';
+        applyPayerMode(modeNow);
+      }
+    });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
 
@@ -402,8 +407,15 @@
         return;
       }
 
+      if (payerMode === 'b2c' && !email) {
+        showFeedback('Пожалуйста, укажите email — на него придут электронный чек 54-ФЗ и подтверждение оплаты.');
+        if (leadEmail) leadEmail.focus();
+        return;
+      }
+
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        showFeedback('Пожалуйста, проверьте формат email или оставьте поле пустым.');
+        showFeedback('Пожалуйста, проверьте формат email.');
+        if (leadEmail) leadEmail.focus();
         return;
       }
 
@@ -479,11 +491,21 @@
       let apiPay = {};
       let serverRejectError = '';
       const webhookUrl = getWebhookEndpoint();
+      const setSubmitBusy = (busy, labelText) => {
+        if (!submitLeadBtn) return;
+        submitLeadBtn.disabled = busy;
+        if (busy && labelText) {
+          submitLeadBtn.textContent = labelText;
+        } else if (!busy) {
+          applyPayerMode(payerMode);
+        }
+      };
+
       if (webhookUrl) {
-        if (submitLeadBtn) submitLeadBtn.disabled = true;
+        setSubmitBusy(true, payerMode === 'b2c' ? 'Открываем страницу оплаты ЮKassa…' : 'Отправляем заявку…');
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 5000);
+          const timer = setTimeout(() => controller.abort(), 8000);
           const resp = await fetch(webhookUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -501,39 +523,118 @@
           }
         } catch (_) {
           serverDelivered = false;
-        } finally {
-          if (submitLeadBtn) submitLeadBtn.disabled = false;
         }
       }
 
       if (serverRejectError) {
+        setSubmitBusy(false);
         showFeedback(serverRejectError);
         return;
       }
 
       const leadTag = leadId ? ` № ${escapeHtml(leadId)}` : '';
+      const createUrl = webhookUrl ? webhookUrl.replace(/hr-retreat-lead\.php$/, 'create-payment.php') : '';
+
+      const requestGatewayPayment = async (provider) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const currentEmail = (leadEmail?.value || email || '').trim();
+          const payResp = await fetch(createUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ leadId, provider, email: currentEmail }),
+            signal: controller.signal,
+          });
+          const payData = await payResp.json().catch(() => null);
+          return { ok: Boolean(payResp.ok && payData && payData.ok && payData.confirmationUrl), data: payData };
+        } catch (_) {
+          return { ok: false, data: { error: 'Ошибка соединения с платёжным шлюзом. Попробуйте снова или напишите куратору.' } };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      // Прямой автопереход в ЮKassa в 1 клик для B2C (без лишней второй кнопки)
+      if (serverDelivered && payerMode === 'b2c' && leadId && createUrl && (apiPay.yookassa || apiPay.robokassa)) {
+        const primaryProvider = apiPay.yookassa ? 'yookassa' : 'robokassa';
+        const providerTitle = primaryProvider === 'yookassa' ? 'ЮKassa' : 'Робокасса';
+        showFeedbackHtml(`<strong>Заявка${leadTag} сохранена (${activePriceLabel}).</strong><br>Открываем защищённую страницу оплаты ${providerTitle}…`);
+        feedback.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        const autoPay = await requestGatewayPayment(primaryProvider);
+        if (autoPay.ok && autoPay.data && autoPay.data.confirmationUrl) {
+          const payUrl = autoPay.data.confirmationUrl;
+          trackEvent('payment_redirect', { provider: primaryProvider, leadId, priceRub: activePriceRub });
+          showFeedbackHtml(`
+            <strong>Заявка${leadTag} оформлена (${activePriceLabel}).</strong><br>
+            Переходим на страницу оплаты ${providerTitle}…<br>
+            <div style="margin-top:10px;">
+              <a href="${escapeHtml(payUrl)}" class="btn btn-teal btn-sm">Открыть оплату ${activePriceLabel} в ${providerTitle} →</a>
+            </div>
+          `);
+          window.location.assign(payUrl);
+          return;
+        }
+
+        // Если шлюз временно не ответил / приостановлен — честно показываем ошибку, кнопку повтора и прямые контакты куратора
+        setSubmitBusy(false);
+        const errMsg = (autoPay.data && autoPay.data.error)
+          ? autoPay.data.error
+          : `Не удалось автоматически открыть оплату ${providerTitle}. Попробуйте нажать кнопку ниже или напишите куратору — пришлём прямую ссылку.`;
+        if (autoPay.data && autoPay.data.needEmail && leadEmail) {
+          leadEmail.focus();
+        }
+        showFeedbackHtml(`
+          <strong>Заявка${leadTag} для ${escapeHtml(name)} сохранена (${activePriceLabel}).</strong>
+          <div id="payApiError" style="margin-top:8px;font-size:13.5px;color:#8b261d;font-weight:600;">${escapeHtml(errMsg)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+            ${apiPay.yookassa ? `<button type="button" class="btn btn-teal btn-sm" data-pay-provider="yookassa">Попробовать оплатить в ЮKassa снова →</button>` : ''}
+            ${apiPay.robokassa ? `<button type="button" class="btn btn-outline btn-sm" data-pay-provider="robokassa">Оплатить через Робокассу →</button>` : ''}
+          </div>
+          <span style="display:inline-flex;flex-wrap:wrap;gap:8px 14px;margin-top:10px;font-size:13px;">
+            <a href="${tgHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">Написать куратору в Telegram →</a>
+            <a href="${waHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">WhatsApp* →</a>
+            <a href="${mailHref}" style="font-weight:700;text-decoration:underline;">Написать на Email →</a>
+          </span>
+        `);
+        feedback.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        feedback.querySelectorAll('[data-pay-provider]').forEach((payBtn) => {
+          payBtn.addEventListener('click', async () => {
+            const provider = payBtn.getAttribute('data-pay-provider') || '';
+            const payErr = document.getElementById('payApiError');
+            payBtn.disabled = true;
+            const retryRes = await requestGatewayPayment(provider);
+            if (retryRes.ok && retryRes.data && retryRes.data.confirmationUrl) {
+              trackEvent('payment_redirect', { provider, leadId, priceRub: activePriceRub });
+              window.location.assign(retryRes.data.confirmationUrl);
+              return;
+            }
+            if (retryRes.data && retryRes.data.needEmail && leadEmail) leadEmail.focus();
+            if (payErr) {
+              payErr.textContent = (retryRes.data && retryRes.data.error) || 'Платёжный шлюз временно недоступен — напишите куратору в Telegram или WhatsApp*.';
+            }
+            payBtn.disabled = false;
+          });
+        });
+        return;
+      }
+
+      setSubmitBusy(false);
+
       const headerNote = serverDelivered
-        ? `<strong>Заявка${leadTag} для ${escapeHtml(name)} принята (цена ${activePriceLabel}).</strong><br>${
-            payerMode === 'b2c' && (apiPay.yookassa || apiPay.robokassa)
-              ? 'Перейдите к онлайн-оплате или выберите удобный способ связи:'
-              : 'Доступны также быстрые действия:'
-          }`
-        : `<strong>Заявка сформирована для ${escapeHtml(name)} (цена ${activePriceLabel}).</strong><br>Отправьте заявку в удобный мессенджер — бухгалтер направит прямую ссылку на оплату от ИП или счёт B2B:`;
+        ? (payerMode === 'b2b'
+          ? `<strong>Заявка${leadTag} на выставление счёта принята (${activePriceLabel}).</strong><br>Мы получили ваши данные — бухгалтер подготовит и направит счёт и закрывающие документы на указанный email.`
+          : `<strong>Заявка${leadTag} для ${escapeHtml(name)} принята (${activePriceLabel}).</strong><br>Куратор свяжется с вами по указанному контакту. При желании можете сразу написать нам:`)
+        : `<strong>Заявка сформирована для ${escapeHtml(name)} (${activePriceLabel}).</strong><br>Отправьте заявку в удобный мессенджер — куратор сразу направит ссылку на оплату или счёт B2B:`;
 
       const yookassaLabel = earlyActive
-        ? `Оплатить ${activePriceLabel} в ЮKassa (ранняя цена) →`
+        ? `Оплатить ${activePriceLabel} в ЮKassa →`
         : `Оплатить ${activePriceLabel} онлайн в ЮKassa →`;
       const robokassaLabel = earlyActive
-        ? `Оплатить ${activePriceLabel} в Робокассе (ранняя цена) →`
+        ? `Оплатить ${activePriceLabel} в Робокассе →`
         : `Оплатить ${activePriceLabel} онлайн в Робокассе →`;
-
-      const apiPayButtons = (payerMode === 'b2c' && leadId && (apiPay.yookassa || apiPay.robokassa))
-        ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-            ${apiPay.yookassa ? `<button type="button" class="btn btn-teal btn-sm" data-pay-provider="yookassa">Оплатить ${activePriceLabel} · ЮKassa →</button>` : ''}
-            ${apiPay.robokassa ? `<button type="button" class="btn btn-outline btn-sm" data-pay-provider="robokassa">Оплатить ${activePriceLabel} · Робокасса →</button>` : ''}
-          </div>
-          <div id="payApiError" style="margin-top:8px;font-size:13px;color:#8b261d;font-weight:600;" hidden></div>`
-        : '';
 
       const fallbackPayLinks = (!apiPay.yookassa && payerMode === 'b2c' && ANALYTICS_CONFIG.yookassaUrl
         ? `<a href="${ANALYTICS_CONFIG.yookassaUrl}" target="_blank" rel="noopener noreferrer" style="font-weight:600;text-decoration:underline;">${yookassaLabel}</a>`
@@ -542,54 +643,16 @@
         : '');
 
       showFeedbackHtml(`
-        ${headerNote}
-        ${apiPayButtons}<br>
+        ${headerNote}<br>
         <span style="display:inline-flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;">
-          <a href="${tgHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">Получить ссылку в Telegram →</a>
+          <a href="${tgHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">Написать в Telegram →</a>
           <a href="${mailHref}" style="font-weight:700;text-decoration:underline;">Отправить на Email →</a>
           <a href="${waHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">WhatsApp* →</a>
           ${fallbackPayLinks}
           <button type="button" class="copy-email-btn" id="copyLeadBtn">Скопировать текст заявки</button>
         </span>
       `);
-
-      feedback.querySelectorAll('[data-pay-provider]').forEach((payBtn) => {
-        payBtn.addEventListener('click', async () => {
-          const provider = payBtn.getAttribute('data-pay-provider') || '';
-          const payErr = document.getElementById('payApiError');
-          if (payErr) { payErr.hidden = true; payErr.textContent = ''; }
-          payBtn.disabled = true;
-          try {
-            const createUrl = webhookUrl.replace(/hr-retreat-lead\.php$/, 'create-payment.php');
-            const currentEmail = (leadEmail?.value || email || '').trim();
-            const payResp = await fetch(createUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ leadId, provider, email: currentEmail }),
-            });
-            const payData = await payResp.json().catch(() => null);
-            if (payResp.ok && payData && payData.ok && payData.confirmationUrl) {
-              trackEvent('payment_redirect', { provider, leadId, priceRub: activePriceRub });
-              window.location.assign(payData.confirmationUrl);
-              return;
-            }
-            if (payData && payData.needEmail && leadEmail) {
-              leadEmail.focus();
-            }
-            if (payErr) {
-              payErr.textContent = (payData && payData.error) || 'Не удалось создать платёж. Попробуйте другой способ или напишите куратору.';
-              payErr.hidden = false;
-            }
-          } catch (_) {
-            if (payErr) {
-              payErr.textContent = 'Ошибка соединения при переходе к оплате. Попробуйте снова.';
-              payErr.hidden = false;
-            }
-          } finally {
-            payBtn.disabled = false;
-          }
-        });
-      });
+      feedback.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
       const copyLeadBtn = document.getElementById('copyLeadBtn');
       if (copyLeadBtn) {
