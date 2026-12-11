@@ -623,10 +623,17 @@
 
       setSubmitBusy(false);
 
+      const finalSummary = leadId ? `Номер заявки: ${leadId}\n${textSummary}` : textSummary;
+      const finalEncoded = encodeURIComponent(finalSummary);
+      const finalTgHref = `https://t.me/${ANALYTICS_CONFIG.telegramHandle}?text=${finalEncoded}`;
+      const finalMailHref = `mailto:${ANALYTICS_CONFIG.b2bEmail}?subject=${encodeURIComponent(`Заявка${leadId ? ` ${leadId}` : ''} на HR-ретрит (14 января – 4 февраля)`)}&body=${finalEncoded}`;
+      const finalWaHref = `https://wa.me/${ANALYTICS_CONFIG.whatsappPhone}?text=${finalEncoded}`;
+
+      const isB2cGatewayPaused = serverDelivered && payerMode === 'b2c' && !apiPay.yookassa && !apiPay.robokassa;
       const headerNote = serverDelivered
         ? (payerMode === 'b2b'
           ? `<strong>Заявка${leadTag} на выставление счёта принята (${activePriceLabel}).</strong><br>Мы получили ваши данные — бухгалтер подготовит и направит счёт и закрывающие документы на указанный email.`
-          : `<strong>Заявка${leadTag} для ${escapeHtml(name)} принята (${activePriceLabel}).</strong><br>Куратор свяжется с вами по указанному контакту. При желании можете сразу написать нам:`)
+          : `<strong>Заявка${leadTag} для ${escapeHtml(name)} принята — стоимость ${activePriceLabel} закреплена за вами ✓</strong><br>Платёжный шлюз проходит плановое обновление, поэтому куратор Школы направит вам прямую ссылку на оплату (карта / SberPay, с электронным чеком 54-ФЗ) по указанному контакту или на e-mail.<br><span style="display:block;margin-top:6px;">Хотите оплатить прямо сейчас? Напишите куратору — пришлём ссылку в течение пары минут:</span>`)
         : `<strong>Заявка сформирована для ${escapeHtml(name)} (${activePriceLabel}).</strong><br>Отправьте заявку в удобный мессенджер — куратор сразу направит ссылку на оплату или счёт B2B:`;
 
       const yookassaLabel = earlyActive
@@ -642,12 +649,20 @@
         ? `<a href="${ANALYTICS_CONFIG.robokassaUrl}" target="_blank" rel="noopener noreferrer" style="font-weight:600;text-decoration:underline;">${robokassaLabel}</a>`
         : '');
 
+      const primaryCta = isB2cGatewayPaused
+        ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+             <a href="${finalTgHref}" target="_blank" rel="noopener noreferrer" class="btn btn-teal btn-sm">Получить ссылку в Telegram →</a>
+             <a href="${finalWaHref}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">WhatsApp* →</a>
+           </div>`
+        : '';
+
       showFeedbackHtml(`
-        ${headerNote}<br>
-        <span style="display:inline-flex;flex-wrap:wrap;gap:8px 14px;margin-top:8px;">
-          <a href="${tgHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">Написать в Telegram →</a>
-          <a href="${mailHref}" style="font-weight:700;text-decoration:underline;">Отправить на Email →</a>
-          <a href="${waHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">WhatsApp* →</a>
+        ${headerNote}
+        ${primaryCta}<br>
+        <span style="display:inline-flex;flex-wrap:wrap;gap:8px 14px;margin-top:${isB2cGatewayPaused ? '4px' : '8px'};">
+          ${isB2cGatewayPaused ? '' : `<a href="${finalTgHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">Написать в Telegram →</a>`}
+          <a href="${finalMailHref}" style="font-weight:700;text-decoration:underline;">Отправить на Email →</a>
+          ${isB2cGatewayPaused ? '' : `<a href="${finalWaHref}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;">WhatsApp* →</a>`}
           ${fallbackPayLinks}
           <button type="button" class="copy-email-btn" id="copyLeadBtn">Скопировать текст заявки</button>
         </span>
@@ -657,7 +672,7 @@
       const copyLeadBtn = document.getElementById('copyLeadBtn');
       if (copyLeadBtn) {
         copyLeadBtn.addEventListener('click', async () => {
-          const copied = await copyToClipboard(textSummary);
+          const copied = await copyToClipboard(finalSummary);
           if (copied) copyLeadBtn.textContent = 'Текст заявки скопирован ✓';
         });
       }
