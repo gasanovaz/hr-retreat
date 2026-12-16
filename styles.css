@@ -522,8 +522,50 @@ body {
 html:not([data-pricing-phase="early"]) [data-early-bird-only],
 html:not([data-pricing-phase="mid"]) [data-mid-tier-only],
 html[data-pricing-phase="standard"] [data-discounted-only],
-html:not([data-pricing-phase="standard"]) [data-standard-only] {
+html[data-pricing-phase="closed"] [data-discounted-only],
+html:not([data-pricing-phase="standard"]) [data-standard-only],
+html:not([data-pricing-phase="closed"]) [data-closed-only],
+html[data-pricing-phase="closed"] [data-open-only] {
   display: none !important;
+}
+
+.closed-notice {
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 26px 24px;
+}
+
+.closed-notice-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(20, 78, 70, 0.1);
+  color: var(--teal-dark);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+
+.closed-notice h3 {
+  margin: 0 0 10px;
+}
+
+.closed-notice p {
+  margin: 0 0 18px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+}
+
+.closed-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .tariff-price,

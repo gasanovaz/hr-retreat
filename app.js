@@ -24,13 +24,14 @@
 
   const EARLY_DEADLINE_MS = Date.parse('2026-12-06T23:59:59+03:00');
   const MID_DEADLINE_MS = Date.parse('2026-12-20T23:59:59+03:00');
+  const PAYMENT_CLOSE_MS = Date.parse('2027-01-12T23:59:59+03:00');
   let metrikaLoaded = false;
 
-  /** Определяет текущую тарифную фазу: early (до 06.12 — 50к), mid (07.12–20.12 — 63к), standard (с 21.12 — 75к) */
+  /** Определяет текущую тарифную фазу: early (до 06.12 — 50к), mid (07.12–20.12 — 63к), standard (21.12–12.01 — 75к), closed (с 13.01 — оплата закрыта) */
   function getPricingPhase() {
     try {
       const previewPhase = new URLSearchParams(window.location.search).get('phase');
-      if (previewPhase === 'early' || previewPhase === 'mid' || previewPhase === 'standard') {
+      if (previewPhase === 'early' || previewPhase === 'mid' || previewPhase === 'standard' || previewPhase === 'closed') {
         return previewPhase;
       }
     } catch (_) {
@@ -39,7 +40,8 @@
     const now = Date.now();
     if (now <= EARLY_DEADLINE_MS) return 'early';
     if (now <= MID_DEADLINE_MS) return 'mid';
-    return 'standard';
+    if (now <= PAYMENT_CLOSE_MS) return 'standard';
+    return 'closed';
   }
 
   /** Возвращает true, пока действует раннее бронирование (до 6 декабря 2026 включительно) */
@@ -273,6 +275,12 @@
     if (payerPillB2b) payerPillB2b.classList.toggle('is-active', isB2b);
     if (b2bCompanyField) b2bCompanyField.hidden = !isB2b;
     if (submitLeadBtn) {
+      if (phase === 'closed') {
+        submitLeadBtn.disabled = true;
+        submitLeadBtn.textContent = 'Онлайн-оплата закрыта с 13 января';
+        return;
+      }
+      submitLeadBtn.disabled = false;
       let labelPrefix;
       if (isB2b) {
         labelPrefix = 'Запросить счёт на компанию ';
@@ -373,6 +381,11 @@
     });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+
+      if (getPricingPhase() === 'closed') {
+        showFeedback('Онлайн-оплата на 4-й запуск HR-ретрита закрыта 12 января в 23:59 МСК. Напишите куратору в Telegram @alvitcha или на hr.retrit@yandex.ru, чтобы узнать даты следующего потока.');
+        return;
+      }
 
       const websiteHp = (document.getElementById('leadWebsiteHp')?.value || '').trim();
       if (websiteHp) {
@@ -514,7 +527,7 @@
           });
           clearTimeout(timer);
           const data = await resp.json().catch(() => null);
-          if ((resp.status === 422 || resp.status === 429) && data && typeof data.error === 'string') {
+          if ((resp.status === 410 || resp.status === 422 || resp.status === 429) && data && typeof data.error === 'string') {
             serverRejectError = data.error;
           } else {
             serverDelivered = Boolean(resp.ok && data && data.ok === true);

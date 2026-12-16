@@ -35,6 +35,15 @@ function ev_active_price_rub(?DateTimeImmutable $now = null): int
     return 75000;
 }
 
+/** Закрытие онлайн-оплаты 4-го потока с 13 января 2027 00:00:00 МСК (край оплаты — 12 января 2027 23:59:59 МСК). */
+function ev_payment_is_closed(?DateTimeImmutable $now = null): bool
+{
+    $now = $now ?? ev_msk_now();
+    $tz = new DateTimeZone('Europe/Moscow');
+    $cutoff = new DateTimeImmutable('2027-01-12 23:59:59', $tz);
+    return $now > $cutoff;
+}
+
 /** Временное закрытие анкеты /waitlist/ (302 -> https://evitchak.ru/). Для повторного открытия поменять на false. */
 function ev_waitlist_is_closed(): bool
 {

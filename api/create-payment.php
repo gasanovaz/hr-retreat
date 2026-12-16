@@ -16,6 +16,17 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
+$mskNow = ev_msk_now();
+if (ev_payment_is_closed($mskNow)) {
+    http_response_code(410);
+    echo json_encode([
+        'ok' => false,
+        'closed' => true,
+        'error' => 'Онлайн-оплата на 4-й запуск HR-ретрита закрыта (приём оплат действовал до 12 января 2027 года включительно). Напишите куратору в Telegram @alvitcha или на hr.retrit@yandex.ru, чтобы узнать даты следующего потока.',
+    ], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 $raw = file_get_contents('php://input');
 $data = json_decode($raw ?: '{}', true);
 if (!is_array($data)) {
@@ -58,7 +69,6 @@ if (empty($payCfg[$provider]['enabled'])) {
     exit;
 }
 
-$mskNow = ev_msk_now();
 $amountRub = ev_active_price_rub($mskNow);
 $amountStr = number_format((float)$amountRub, 2, '.', '');
 

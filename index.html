@@ -17,8 +17,8 @@
   <meta property="og:image:height" content="630">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23144e46'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='700' font-size='34' fill='%23ecd09b'%3E%D0%92%3C/text%3E%3C/svg%3E">
   <link rel="preload" href="assets/elena-hero-clean.webp?v=7" as="image" type="image/webp" fetchpriority="high">
-  <script>(function(){try{var s=new URLSearchParams(location.search);var q=s.get('theme');var m={'1':'emerald','emerald':'emerald','2':'editorial','editorial':'editorial','3':'graphite','graphite':'graphite'};if(q&&m[q]&&m[q]!=='emerald')document.documentElement.dataset.theme=m[q];var p=s.get('phase');var now=Date.now();var dl1=Date.parse('2026-12-06T23:59:59+03:00');var dl2=Date.parse('2026-12-20T23:59:59+03:00');var ph=(p==='early'||p==='mid'||p==='standard')?p:(now<=dl1?'early':(now<=dl2?'mid':'standard'));document.documentElement.dataset.pricingPhase=ph;}catch(_){document.documentElement.dataset.pricingPhase='early';}})();</script>
-  <link rel="stylesheet" href="styles.css?v=13">
+  <script>(function(){try{var s=new URLSearchParams(location.search);var q=s.get('theme');var m={'1':'emerald','emerald':'emerald','2':'editorial','editorial':'editorial','3':'graphite','graphite':'graphite'};if(q&&m[q]&&m[q]!=='emerald')document.documentElement.dataset.theme=m[q];var p=s.get('phase');var now=Date.now();var dl1=Date.parse('2026-12-06T23:59:59+03:00');var dl2=Date.parse('2026-12-20T23:59:59+03:00');var dl3=Date.parse('2027-01-12T23:59:59+03:00');var ph=(p==='early'||p==='mid'||p==='standard'||p==='closed')?p:(now<=dl1?'early':(now<=dl2?'mid':(now<=dl3?'standard':'closed')));document.documentElement.dataset.pricingPhase=ph;}catch(_){document.documentElement.dataset.pricingPhase='early';}})();</script>
+  <link rel="stylesheet" href="styles.css?v=14">
   <link rel="stylesheet" href="deep-theme.css?v=5">
   <script type="application/ld+json">
   {
@@ -57,10 +57,12 @@
       },
       {
         "@type": "Offer",
-        "name": "Полная стоимость участия (с 21 декабря)",
+        "name": "Полная стоимость участия (с 21 декабря по 12 января)",
         "price": "75000",
         "priceCurrency": "RUB",
-        "validFrom": "2026-12-21T00:00:00+03:00"
+        "validFrom": "2026-12-21T00:00:00+03:00",
+        "priceValidUntil": "2027-01-12",
+        "validThrough": "2027-01-12T23:59:59+03:00"
       }
     ]
   }
@@ -96,7 +98,7 @@
 
       <div class="header-actions">
         <a class="header-phone" href="tel:+79256697377" data-track="header_phone">+7 925 669-73-77</a>
-        <a class="btn btn-dark btn-sm" href="#pricing" data-track="header_cta">Принять участие</a>
+        <a class="btn btn-dark btn-sm" href="#pricing" data-track="header_cta"><span data-open-only>Принять участие</span><span data-closed-only>Приём оплат закрыт</span></a>
         <button class="burger" id="burgerBtn" type="button" aria-expanded="false" aria-controls="mobileNav">Меню</button>
       </div>
     </div>
@@ -107,7 +109,7 @@
       <a href="#outcomes">Что вы получите</a>
       <a href="#author">Ведущая — Елена Витчак</a>
       <a href="#reviews">Отзывы участников</a>
-      <a href="#pricing">Стоимость — <span data-early-bird-only>до 06.12 — 50 000 ₽</span><span data-mid-tier-only>с 07.12 — 63 000 ₽</span><span data-standard-only>75 000 ₽</span></a>
+      <a href="#pricing">Стоимость — <span data-early-bird-only>до 06.12 — 50 000 ₽</span><span data-mid-tier-only>с 07.12 — 63 000 ₽</span><span data-standard-only>75 000 ₽</span><span data-closed-only>75 000 ₽ · оплата закрыта</span></a>
       <a href="#faq">Вопрос-ответ</a>
       <a href="tel:+79256697377">+7 925 669-73-77</a>
     </div>
@@ -148,7 +150,8 @@
               <b>75 000 ₽</b>
               <span class="hero-meta-early" data-early-bird-only>до 06.12 — 50 000 ₽</span>
               <span class="hero-meta-early" data-mid-tier-only>до 20.12 — 63 000 ₽</span>
-              <span class="hero-meta-sub" data-standard-only>физлицам и компаниям (УСН)</span>
+              <span class="hero-meta-sub" data-standard-only>до 12.01 · физлицам и компаниям (УСН)</span>
+              <span class="hero-meta-sub" data-closed-only>онлайн-оплата закрыта с 13.01</span>
             </div>
           </div>
 
@@ -156,6 +159,7 @@
             <a class="btn btn-teal" href="#pricing" data-track="hero_primary_cta">
               <span data-discounted-only>Забронировать участие</span>
               <span data-standard-only>Оформить участие — 75 000 ₽</span>
+              <span data-closed-only>Приём оплат закрыт (с 13.01)</span>
             </a>
             <a class="btn btn-outline" href="#program" data-track="hero_secondary_cta">Смотреть 4 шага программы</a>
           </div>
@@ -552,8 +556,9 @@
           <p class="sec-sub">
             <span data-early-bird-only>До 6 декабря действует ранняя цена 50 000 ₽ (с 7 декабря — 63 000 ₽, полная стоимость — 75 000 ₽).</span>
             <span data-mid-tier-only>С 7 по 20 декабря действует спеццена 63 000 ₽ (полная стоимость с 21 декабря — 75 000 ₽).</span>
-            <span data-standard-only>Полная стоимость программы — 75 000 ₽.</span>
-            Доступна мгновенная онлайн-оплата через ЮKassa (чек 54-ФЗ) либо счёт для компании.
+            <span data-standard-only>Полная стоимость программы — 75 000 ₽ (приём онлайн-оплат открыт до 12 января включительно).</span>
+            <span data-closed-only>Приём онлайн-оплат на 4-й запуск завершён 12 января в 23:59 МСК. Чтобы узнать даты следующего потока, напишите куратору Школы.</span>
+            <span data-open-only>Доступна мгновенная онлайн-оплата через ЮKassa (чек 54-ФЗ) либо счёт для компании.</span>
           </p>
         </div>
 
@@ -571,15 +576,20 @@
                   <span data-early-bird-only>50 000 ₽</span>
                   <span data-mid-tier-only>63 000 ₽</span>
                   <span data-standard-only>75 000 ₽</span>
+                  <span data-closed-only>75 000 ₽</span>
                 </div>
                 <span class="tariff-early-pill">
                   <span data-early-bird-only>Ранняя цена до 06.12</span>
                   <span data-mid-tier-only>Спеццена до 20.12</span>
-                  <span data-standard-only>Полная стоимость участия</span>
+                  <span data-standard-only>Полная стоимость до 12.01</span>
+                  <span data-closed-only>Оплата закрыта с 13.01</span>
                 </span>
               </div>
               <div class="tariff-after-note" data-standard-only>
-                Единая стоимость участия для физлиц и компаний, УСН без НДС.
+                Единая стоимость участия для физлиц и компаний, УСН без НДС. Онлайн-оплата открыта до 12 января (23:59 МСК).
+              </div>
+              <div class="tariff-after-note" data-closed-only>
+                Приём онлайн-оплат на 4-й запуск (старт 14 января) завершён 12 января в 23:59 МСК.
               </div>
               <div class="tariff-schedule-grid">
                 <div class="tariff-schedule-item">
@@ -620,7 +630,8 @@
                   <strong>Для физлиц (B2C):</strong>
                   <span data-early-bird-only>ранняя цена 50 000 ₽ действует до 6 декабря (с 7 декабря — 63 000 ₽, полная — 75 000 ₽) — мгновенная онлайн-оплата через ЮKassa (карта, СБП, T-Pay, ЮMoney) с чеком 54-ФЗ.</span>
                   <span data-mid-tier-only>спеццена 63 000 ₽ действует с 7 по 20 декабря (далее 75 000 ₽) — мгновенная онлайн-оплата через ЮKassa (карта, СБП, T-Pay, ЮMoney) с чеком 54-ФЗ.</span>
-                  <span data-standard-only>мгновенная онлайн-оплата через ЮKassa (карта, СБП, T-Pay, ЮMoney) с автоматическим чеком 54-ФЗ.</span>
+                  <span data-standard-only>мгновенная онлайн-оплата через ЮKassa (карта, СБП, T-Pay, ЮMoney) с автоматическим чеком 54-ФЗ — открыта до 12 января включительно.</span>
+                  <span data-closed-only>онлайн-оплата на 4-й запуск закрыта с 13 января — уточнить даты следующего потока можно у куратора Школы.</span>
                 </div>
                 <div>
                   <strong>Для компаний (B2B):</strong> работаем по УСН без НДС; выставляем счёт, договор и закрывающие документы (ЭДО или скан/оригинал) для бухгалтерии.
@@ -632,7 +643,7 @@
 
             <div>
               <div class="tariff-pay-box">
-                <div class="tariff-btns">
+                <div class="tariff-btns" data-open-only>
                   <a class="btn btn-dark" href="#apply" id="prefillB2cPay" data-track="early_bird_pay_click">
                     <span data-early-bird-only>Оформить участие по ранней цене <span style="white-space:nowrap;">(50 000 ₽)</span> →</span>
                     <span data-mid-tier-only>Оформить участие по спеццене <span style="white-space:nowrap;">(63 000 ₽)</span> →</span>
@@ -642,9 +653,18 @@
                     Запросить счёт на компанию (B2B)
                   </a>
                 </div>
-                <div class="ip-pay-note">
+                <div class="tariff-btns" data-closed-only>
+                  <a class="btn btn-dark" href="https://t.me/alvitcha" target="_blank" rel="noopener noreferrer" data-track="closed_tg_cta">
+                    Узнать даты следующего запуска в Telegram →
+                  </a>
+                </div>
+                <div class="ip-pay-note" data-open-only>
                   <span>Оплата через ИП Витчак Е. Л. (УСН без НДС) · чек и документы</span>
                   <span>Мгновенная онлайн-оплата ЮKassa (карта / СБП / T-Pay / ЮMoney) · чек 54-ФЗ на e-mail</span>
+                </div>
+                <div class="ip-pay-note" data-closed-only>
+                  <span>Приём онлайн-оплат на 4-й запуск закрыт 12 января в 23:59 МСК</span>
+                  <span>По всем вопросам и записи в следующий поток: Telegram @alvitcha или hr.retrit@yandex.ru</span>
                 </div>
               </div>
 
@@ -659,12 +679,13 @@
 
           <!-- Booking / Invoice Request Form -->
           <div class="form-card" id="apply">
-            <h3>Заявка на участие или выставление счёта</h3>
-            <p class="form-desc">
-              Заполните поля и нажмите кнопку — для физлиц сразу откроется страница онлайн-оплаты ЮKassa<span data-early-bird-only> по ранней цене 50 000 ₽ (до 6 декабря, с 7 декабря — 63 000 ₽, полная — 75 000 ₽)</span><span data-mid-tier-only> по спеццене 63 000 ₽ (до 20 декабря, далее — 75 000 ₽)</span>, а для компаний выставим счёт.
-            </p>
+            <div data-open-only>
+              <h3>Заявка на участие или выставление счёта</h3>
+              <p class="form-desc">
+                Заполните поля и нажмите кнопку — для физлиц сразу откроется страница онлайн-оплаты ЮKassa<span data-early-bird-only> по ранней цене 50 000 ₽ (до 6 декабря, с 7 декабря — 63 000 ₽, полная — 75 000 ₽)</span><span data-mid-tier-only> по спеццене 63 000 ₽ (до 20 декабря, далее — 75 000 ₽)</span><span data-standard-only> по полной стоимости 75 000 ₽ (онлайн-оплата открыта до 12 января включительно)</span>, а для компаний выставим счёт.
+              </p>
 
-            <form id="retreatForm" action="/api/hr-retreat-lead.php" method="POST" novalidate>
+              <form id="retreatForm" action="/api/hr-retreat-lead.php" method="POST" novalidate>
               <div class="payer-switch" role="radiogroup" aria-label="Формат оплаты">
                 <label class="payer-pill is-active" id="payerPillB2c">
                   <input type="radio" name="payer_type" value="b2c" checked>
@@ -744,6 +765,19 @@
 
               <div class="form-feedback" id="formFeedback" role="status" aria-live="polite"></div>
             </form>
+            </div>
+
+            <div class="closed-notice" data-closed-only>
+              <div class="closed-notice-pill">Набор закрыт · с 13 января</div>
+              <h3>Онлайн-оплата на 4-й запуск завершена</h3>
+              <p>
+                Приём заявок и онлайн-оплат на поток <strong>14 января – 4 февраля 2027 года</strong> закрылся <strong>12 января в 23:59 МСК</strong>. Если вы хотите попасть в следующий поток или уточнить организационные вопросы — напишите куратору Школы Елены Витчак.
+              </p>
+              <div class="closed-notice-actions">
+                <a class="btn btn-teal btn-sm" href="https://t.me/alvitcha" target="_blank" rel="noopener noreferrer" data-track="closed_form_tg">Написать в Telegram @alvitcha →</a>
+                <a class="btn btn-outline btn-sm" href="mailto:hr.retrit@yandex.ru" data-track="closed_form_email">hr.retrit@yandex.ru</a>
+              </div>
+            </div>
 
             <div class="channel-links">
               <a href="https://t.me/alvitcha" target="_blank" rel="noopener noreferrer" data-track="tg_direct">Telegram @alvitcha</a>
@@ -869,6 +903,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>
